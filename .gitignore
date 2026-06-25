@@ -1,0 +1,31 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+f5-env/
+*.egg-info/
+.env
+.env.*
+
+# Local inputs and generated output
+inputs/*
+!inputs/.gitkeep
+speakers/*
+!speakers/.gitkeep
+projects/*
+!projects/.gitkeep
+outputs/*
+!outputs/.gitkeep
+
+# Model/cache spillover if a user points caches into the repo
+models/*
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+
+# Logs and temporary files
+*.log
+*.tmp
+.pytest_cache/
+

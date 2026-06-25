@@ -1,0 +1,15 @@
+# F5-TTS current official pip package as of 2026-06-25.
+f5-tts==1.1.20
+
+# Match the F5-TTS install guidance for Apple Silicon / general CPU inference.
+torch>=2.0.0
+torchaudio>=2.0.0
+
+# Project runtime.
+soundfile>=0.13.1
+pydub>=0.25.1
+regex>=2024.11.6
+tqdm>=4.65.0
+num2words>=0.5.14
+tomli>=2.0.1; python_version < "3.11"
+

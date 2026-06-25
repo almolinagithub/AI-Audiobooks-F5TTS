@@ -1,0 +1,23 @@
+[parser]
+language = "en"
+target_bytes = 520
+max_bytes = 780
+target_speech_tokens = 110
+max_speech_tokens = 160
+min_chars = 45
+normalize_numbers = false
+fix_acronyms = true
+
+[tts]
+model = "F5TTS_v1_Base"
+speed = 1.0
+nfe_step = 32
+cfg_strength = 2.0
+cross_fade_duration = 0.15
+remove_silence = false
+device = ""
+
+[audio]
+format = "m4b"
+bitrate = "96k"
+
