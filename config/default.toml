@@ -11,7 +11,7 @@ fix_acronyms = true
 [tts]
 model = "F5TTS_v1_Base"
 speed = 1.0
-nfe_step = 32
+nfe_step = 40
 cfg_strength = 2.0
 cross_fade_duration = 0.15
 remove_silence = false
@@ -20,4 +20,3 @@ device = ""
 [audio]
 format = "m4b"
 bitrate = "96k"
-

@@ -21,6 +21,7 @@ The project is designed for people who want to turn long `.txt` books into audio
   - skipped items;
   - failed items;
   - detailed logs.
+- Includes an integrated browser audio player for generated package files and WAV chunks.
 
 ## Why F5-TTS?
 
@@ -141,21 +142,32 @@ The GUI runs locally in your browser and executes backend commands through `f5-e
 
 4. Select the book and voice WAV.
 
-5. Press `Plan chunks`.
+5. Confirm the source language. For Italian input, set:
 
-6. Select output translation languages, for example Italian, Spanish, and French.
+   ```text
+   Source language: Italian
+   Parser language code: it
+   ```
 
-7. Press `Translate selected`.
+   This is important. If an Italian book is accidentally translated “from English,” the translated output and resulting audio can become unintelligible.
 
-8. Choose the audio language you want to synthesize.
+6. Press `Plan chunks`.
+
+7. Select every output language you want, for example Italian, English, Spanish, and French.
+
+8. Press `Translate selected`.
 
 9. Paste the exact transcript of the reference voice sample.
 
-10. Press `Synthesize audio`.
+10. Press `Synthesize selected`.
 
-11. Press `Package audiobook`.
+11. Press `Package selected`.
+
+Or press `Full multi-language pipeline` to plan, translate, synthesize, and package every selected language.
 
 The progress dashboard shows percentage, current item, total items, ETA, elapsed time, speed, skipped items, failed items, and detailed logs.
+
+The integrated audio player appears below the progress dashboard. After synthesis/package, press `Refresh files` or wait for the GUI refresh, then click `Play` beside any generated file.
 
 ## CLI workflow
 
@@ -229,6 +241,14 @@ python -m f5_audiobooks synth \
 
 Existing WAV chunks are skipped unless you pass `--force`.
 
+For clearer output, prefer:
+
+- a clean mono WAV reference sample;
+- 10–12 seconds of speech;
+- no music or background noise;
+- an exact reference transcript;
+- a reference voice in the same language as the generated audiobook when possible.
+
 ### 4. Package the audiobook
 
 Original language:
@@ -300,6 +320,15 @@ For long runs it tracks:
 
 This makes translation and synthesis easier to monitor and safer to resume.
 
+The application is designed to recover from individual chunk failures:
+
+- failed translation chunks are recorded and skipped later;
+- failed TTS chunks are logged and the next chunk continues;
+- completed chunks are reused on retry;
+- package steps continue for other languages when possible.
+
+If a language partially fails, review the GUI log. Fix the cause, then rerun the same operation; completed chunks will be skipped.
+
 ## Troubleshooting
 
 ### The GUI opens but translation fails
@@ -358,4 +387,3 @@ Check the reference WAV:
 This project scaffold is released under the MIT License.
 
 F5-TTS itself is MIT licensed, but the official pretrained models are documented by the F5-TTS maintainers as CC-BY-NC due to training data. Check model licensing before commercial use.
-

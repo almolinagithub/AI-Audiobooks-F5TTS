@@ -6,7 +6,8 @@ import time
 import urllib.request
 
 from .languages import Language
-from .progress import emit_progress
+from .progress import emit_progress, emit_warning
+from .text import normalize_text
 
 
 def clean_llm_translation(text: str) -> str:
@@ -17,6 +18,11 @@ def clean_llm_translation(text: str) -> str:
         "ecco la traduzione:",
     ]
     stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = stripped.strip("`").strip()
+        for marker in ("text", "txt", "markdown"):
+            if stripped.lower().startswith(marker):
+                stripped = stripped[len(marker) :].strip()
     lower = stripped.lower()
     for prefix in prefixes:
         if lower.startswith(prefix):
@@ -31,6 +37,10 @@ def build_translation_prompt(source_language: str, target_language: str, text: s
 Translate from {source_language} to {target_language}.
 Return ONLY the translated text.
 Preserve literary style, dialogue, paragraph intent, and punctuation rhythm.
+Use natural {target_language} prose suitable for text-to-speech narration.
+Do not return markdown.
+Do not include code fences.
+Do not include labels such as "Translation:".
 Do not explain.
 Do not summarize.
 
@@ -100,14 +110,16 @@ def write_translated_chunks(
         for segment in segments:
             handle.write(json.dumps(segment, ensure_ascii=False) + "\n")
             chunk_id = str(segment["id"])
-            text = str(segment["translated_text"])
-            (translated_dir / f"{chunk_id}.txt").write_text(text, encoding="utf-8")
+            text = str(segment.get("translated_text", "")).strip()
+            if text:
+                (translated_dir / f"{chunk_id}.txt").write_text(text, encoding="utf-8")
 
     manifest = {
         "language": language.name,
         "language_code": language.code,
         "language_slug": language.slug,
         "segment_count": len(segments),
+        "failed_count": sum(1 for segment in segments if segment.get("translation_failed")),
     }
     (translation_dir / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
@@ -170,6 +182,7 @@ def translate_language_incremental(
             result = chunk_file.read_text(encoding="utf-8").strip()
             updated = dict(segment)
             updated["translated_text"] = result
+            updated["translation_failed"] = False
             translated.append(updated)
             print(
                 f"Skipping translated segment {index}/{total} for {language.name}: {chunk_file.name}",
@@ -200,10 +213,20 @@ def translate_language_incremental(
 
         try:
             result = clean_llm_translation(ollama_generate(model, prompt))
+            result = normalize_text(result, language=language.code, fix_acronyms=True)
+            if not result:
+                raise RuntimeError("The model returned an empty translation.")
             chunk_file.write_text(result, encoding="utf-8")
         except Exception as exc:
+            user_detail = (
+                f"Operation failed: translation. Language: {language.name}. "
+                f"File/chunk: {chunk_file.name}. Reason: {exc}. "
+                "Recovery: this chunk is marked failed and the job continues with the next chunk. "
+                "Suggested action: make sure Ollama is running, verify the selected source language, "
+                "and retry this language later."
+            )
             print(
-                f"Failed translating segment {index}/{total} to {language.name}: {exc}",
+                user_detail,
                 flush=True,
             )
             emit_progress(
@@ -213,12 +236,19 @@ def translate_language_incremental(
                 total=total,
                 item=chunk_file.name,
                 language=language.name,
-                detail=str(exc),
+                detail=user_detail,
+                extra={"suggested_action": "Start Ollama, check the model name, then rerun translation. Existing completed chunks will be skipped."},
             )
-            raise
+            updated = dict(segment)
+            updated["translated_text"] = ""
+            updated["translation_failed"] = True
+            updated["failure_reason"] = str(exc)
+            translated.append(updated)
+            continue
 
         updated = dict(segment)
         updated["translated_text"] = result
+        updated["translation_failed"] = False
         translated.append(updated)
         print(f"Completed segment {index}/{total} for {language.name}", flush=True)
         emit_progress(
@@ -231,5 +261,17 @@ def translate_language_incremental(
         )
         if sleep_seconds:
             time.sleep(sleep_seconds)
+
+    failed = sum(1 for segment in translated if segment.get("translation_failed"))
+    if failed:
+        emit_warning(
+            phase="translate",
+            language=language.name,
+            detail=(
+                f"{failed} segment(s) failed for {language.name}. "
+                "The language output was saved with the successful chunks only."
+            ),
+            suggested_action="Review the log, ensure Ollama is running, then rerun translation to fill missing chunks.",
+        )
 
     return write_translated_chunks(project_dir, translated, language=language)

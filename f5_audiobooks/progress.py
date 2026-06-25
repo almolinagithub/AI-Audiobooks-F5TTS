@@ -36,6 +36,24 @@ def emit_progress(
     print(PREFIX + json.dumps(payload, ensure_ascii=False), flush=True)
 
 
+def emit_warning(
+    *,
+    phase: str,
+    item: str = "",
+    detail: str = "",
+    language: str = "",
+    suggested_action: str = "",
+) -> None:
+    emit_progress(
+        phase=phase,
+        status="warning",
+        item=item,
+        detail=detail,
+        language=language,
+        extra={"suggested_action": suggested_action},
+    )
+
+
 def parse_progress_line(line: str) -> dict[str, Any] | None:
     if not line.startswith(PREFIX):
         return None
@@ -43,4 +61,3 @@ def parse_progress_line(line: str) -> dict[str, Any] | None:
         return json.loads(line[len(PREFIX) :])
     except json.JSONDecodeError:
         return None
-

@@ -5,10 +5,11 @@ import json
 from pathlib import Path
 import re
 from typing import Iterable
+import wave
 
 from .audio import package_audio
 from .languages import language_slug, resolve_language
-from .progress import emit_progress
+from .progress import emit_progress, emit_warning
 from .text import ChunkOptions, build_chunks, normalize_text
 from .tts import F5Engine
 from .tts.f5_engine import F5Settings
@@ -49,6 +50,80 @@ def write_jsonl(path: Path, rows: Iterable[dict[str, object]]) -> None:
 def read_jsonl(path: Path) -> list[dict[str, object]]:
     with path.open("r", encoding="utf-8") as handle:
         return [json.loads(line) for line in handle if line.strip()]
+
+
+def language_code_from_name(value: str | None) -> str:
+    if not value:
+        return "en"
+    try:
+        return resolve_language(value).code
+    except ValueError:
+        return value.lower()[:8]
+
+
+def project_language(project_dir: Path) -> str:
+    manifest = project_dir / "manifest.json"
+    if not manifest.exists():
+        return "en"
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        return str(data.get("settings", {}).get("language") or "en")
+    except Exception:
+        return "en"
+
+
+def translation_language_code(project_dir: Path, translation: str | None) -> str:
+    if not translation:
+        return project_language(project_dir)
+    try:
+        translation_dir = resolve_translation_dir(project_dir, translation)
+        manifest = translation_dir / "manifest.json"
+        if manifest.exists():
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            return str(data.get("language_code") or language_code_from_name(translation))
+    except Exception:
+        pass
+    return language_code_from_name(translation)
+
+
+def validate_reference_audio(ref_audio: Path) -> None:
+    if not ref_audio.exists():
+        raise FileNotFoundError(f"Reference audio was not found: {ref_audio}")
+    try:
+        with wave.open(str(ref_audio), "rb") as handle:
+            frames = handle.getnframes()
+            rate = handle.getframerate() or 1
+            channels = handle.getnchannels()
+            duration = frames / float(rate)
+    except Exception as exc:
+        emit_warning(
+            phase="synth",
+            item=ref_audio.name,
+            detail=(
+                f"Could not inspect the reference WAV ({exc}). "
+                "F5-TTS will still try to use it."
+            ),
+            suggested_action="Use a clean PCM WAV file if synthesis sounds unclear.",
+        )
+        return
+
+    if duration > 15:
+        emit_warning(
+            phase="synth",
+            item=ref_audio.name,
+            detail=(
+                f"Reference audio is {duration:.1f}s long. F5-TTS usually works best "
+                "with a clean 10–12 second sample."
+            ),
+            suggested_action="Trim the reference voice to 10–12 seconds of clean speech and paste its exact transcript.",
+        )
+    if channels > 1:
+        emit_warning(
+            phase="synth",
+            item=ref_audio.name,
+            detail=f"Reference audio has {channels} channels. Mono WAV is usually more stable.",
+            suggested_action="Convert the reference voice to mono WAV for best clarity.",
+        )
 
 
 def create_plan(input_path: Path, project_dir: Path | None, settings: PlanSettings) -> Path:
@@ -178,14 +253,41 @@ def synthesize_project(
         wav_dir = project_dir / "wav"
     wav_dir.mkdir(parents=True, exist_ok=True)
 
+    validate_reference_audio(ref_audio)
+    tts_language = translation_language_code(project_dir, translation if (use_translated or translation) else None)
     engine = F5Engine(settings)
     generated: list[Path] = []
 
     for index, segment in enumerate(segments, 1):
         chunk_id = str(segment["id"])
         text_key = "translated_text" if (use_translated or translation) else "text"
-        text = str(segment[text_key]).strip()
+        if segment.get("translation_failed"):
+            emit_progress(
+                phase="synth",
+                status="skipped",
+                current=index,
+                total=len(segments),
+                item=f"{chunk_id}.wav",
+                detail=(
+                    "Skipped synthesis because translation failed for this chunk. "
+                    f"Reason: {segment.get('failure_reason', 'unknown')}"
+                ),
+            )
+            continue
+
+        text = normalize_text(str(segment.get(text_key, "")).strip(), language=tts_language, fix_acronyms=True)
         output_wav = wav_dir / f"{chunk_id}.wav"
+
+        if not text:
+            emit_progress(
+                phase="synth",
+                status="skipped",
+                current=index,
+                total=len(segments),
+                item=output_wav.name,
+                detail="Skipped empty text chunk.",
+            )
+            continue
 
         if output_wav.exists() and not force:
             print(f"Skipping existing {output_wav.name} ({index}/{len(segments)})", flush=True)
@@ -216,16 +318,24 @@ def synthesize_project(
                 output_wav=output_wav,
             )
         except Exception as exc:
-            print(f"Failed {output_wav.name} ({index}/{len(segments)}): {exc}", flush=True)
+            user_detail = (
+                f"Operation failed: text-to-speech synthesis. File/chunk: {output_wav.name}. "
+                f"Language: {translation or 'Original'}. Reason: {exc}. "
+                "Recovery: this chunk is marked failed and the job continues with the next chunk. "
+                "Suggested action: verify the reference WAV is clean/short, verify the transcript is exact, "
+                "and retry synthesis."
+            )
+            print(user_detail, flush=True)
             emit_progress(
                 phase="synth",
                 status="failed",
                 current=index,
                 total=len(segments),
                 item=output_wav.name,
-                detail=str(exc),
+                detail=user_detail,
+                extra={"suggested_action": "Trim reference audio to 10–12 seconds, use mono WAV, paste exact transcript, then rerun synthesis."},
             )
-            raise
+            continue
         print(f"Completed {output_wav.name} ({index}/{len(segments)})", flush=True)
         emit_progress(
             phase="synth",
@@ -282,5 +392,6 @@ def package_project(
         total=len(wav_files),
         item=output.name,
         detail=str(output),
+        extra={"advance": len(wav_files)},
     )
     return output

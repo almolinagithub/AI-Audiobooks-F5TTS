@@ -9,7 +9,7 @@ from typing import Callable
 class F5Settings:
     model: str = "F5TTS_v1_Base"
     speed: float = 1.0
-    nfe_step: int = 32
+    nfe_step: int = 40
     cfg_strength: float = 2.0
     cross_fade_duration: float = 0.15
     remove_silence: bool = False
@@ -53,4 +53,3 @@ class F5Engine:
             show_info=show_info,
         )
         return output_wav
-
